@@ -18,13 +18,61 @@ import {
 } from '../get-github-repository';
 
 test('Get GitHub repo', () => {
-	const gitConfig = getGitConfig(__dirname);
-	const origin = getGitRemoteOrigin(gitConfig as string);
-	expect(origin?.remote).toEqual('origin');
-	expect(
-		origin?.url === 'https://github.com/remotion-dev/remotion.git' ||
-			origin?.url === 'https://github.com/remotion-dev/remotion',
-	).toEqual(true);
+	const temporaryDirectory = mkdtempSync(
+		path.join(tmpdir(), 'remotion-git-source-'),
+	);
+
+	try {
+		execFileSync(
+			'git',
+			['-C', temporaryDirectory, '-c', 'init.defaultBranch=main', 'init'],
+			{stdio: 'ignore'},
+		);
+		execFileSync(
+			'git',
+			[
+				'-C',
+				temporaryDirectory,
+				'-c',
+				'user.name=Remotion Test',
+				'-c',
+				'user.email=test@remotion.dev',
+				'-c',
+				'commit.gpgSign=false',
+				'-c',
+				'maintenance.auto=false',
+				'commit',
+				'--allow-empty',
+				'--no-verify',
+				'-m',
+				'Initial commit',
+			],
+			{stdio: 'ignore'},
+		);
+		appendFileSync(
+			path.join(temporaryDirectory, '.git', 'config'),
+			'[remote "origin"]\n\turl = https://github.com/example/fork.git\n',
+		);
+		const remotionRoot = path.join(temporaryDirectory, 'packages', 'cli');
+		mkdirSync(remotionRoot, {recursive: true});
+		const gitConfig = getGitConfig(remotionRoot);
+		expect(gitConfig).toBe(path.join(temporaryDirectory, '.git', 'config'));
+		expect(getGitRemoteOrigin(gitConfig as string)).toEqual({
+			remote: 'origin',
+			url: 'https://github.com/example/fork.git',
+		});
+		expect(
+			getGitSource({remotionRoot, disableGitSource: false, logLevel: 'info'}),
+		).toEqual({
+			name: 'fork',
+			org: 'example',
+			ref: 'main',
+			relativeFromGitRoot: path.join('packages', 'cli'),
+			type: 'github',
+		});
+	} finally {
+		rmSync(temporaryDirectory, {force: true, recursive: true});
+	}
 });
 
 test('Should normalize SSH URLs', () => {
@@ -59,16 +107,6 @@ test('Should normalize HTTPS URLs without .git', () => {
 
 test('Should get Gif Ref', () => {
 	expect(typeof getGifRef('info') === 'string').toBe(true);
-});
-
-test('Should get Git Source', () => {
-	const git = getGitSource({
-		remotionRoot: process.cwd(),
-		disableGitSource: false,
-		logLevel: 'info',
-	});
-	expect(git).not.toBeNull();
-	expect(git?.relativeFromGitRoot).toBe(`packages${path.sep}cli`);
 });
 
 test('Should get Git Source from a linked worktree', () => {
